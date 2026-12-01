@@ -459,6 +459,10 @@ body.vend .fin{display:none!important}
         <div class="field"><label for="pStock">Unidades en existencia</label><input id="pStock" type="number" inputmode="numeric" min="0" step="1" value="1"></div>
         <div class="field"><label for="pVence">Vence (opcional)</label><input id="pVence" type="date"></div>
       </div>
+      <div class="two">
+        <div class="field"><label for="pDesc">Descuento en la página (%)</label><input id="pDesc" type="number" inputmode="numeric" min="0" max="90" step="1" placeholder="0"></div>
+        <p class="hint" style="align-self:end">Si ponés un %, el producto aparece en <b>Ofertas</b> de la página web. Dejalo en 0 para quitarlo.</p>
+      </div>
       <div class="calc num" id="pCalc"></div>
       <label class="check" id="pBuyWrap"><input type="checkbox" id="pBuy"> <span>Registrar también la compra como movimiento (sale dinero de caja, no afecta la ganancia)</span></label>
       <div class="field"><label for="pNota">Nota</label><textarea id="pNota" rows="2" maxlength="300"></textarea></div>
@@ -879,7 +883,7 @@ function openProd(p){
   $("#pMarca").value = p? p.marca||"" : ""; $("#pTono").value = p? p.tono||"" : "";
   $("#pCosto").value = p ? (c==="USD" && p.costoUSD!=null ? p.costoUSD : r2(fromNIO(num(p.costo),c))) : "";
   $("#pPrecio").value = p ? (c==="USD" && p.precioUSD!=null ? p.precioUSD : r2(fromNIO(num(p.precio),c))) : "";
-  $("#pStock").value = p ? num(p.stock) : 1; $("#pVence").value = p? p.vence||"" : ""; $("#pNota").value = p? p.nota||"" : "";
+  $("#pDesc").value = p && num(p.descuento) ? num(p.descuento) : ""; $("#pStock").value = p ? num(p.stock) : 1; $("#pVence").value = p? p.vence||"" : ""; $("#pNota").value = p? p.nota||"" : "";
   $("#pBuy").checked=false; $("#pBuyWrap").hidden=!!p;
   $("#pDelBtn").hidden=!p; $("#pOutBtn").hidden=!(p&&num(p.stock)>0); $("#pSell").hidden=!(p&&num(p.stock)>0);
   $("#pOut").hidden=true; $("#pDelConfirm").hidden=true; $("#pErr").hidden=true;
@@ -899,7 +903,7 @@ async function saveProd(e){
   const old = pEditing ? prods.find(p=>p.id===pEditing)||{} : {};
   const doc = Object.assign({}, old, { codigo, negocio:pform.biz, nombre, categoria:$("#pCat").value.trim(), marca:$("#pMarca").value.trim(), tono:$("#pTono").value.trim(),
     costo:r2(toNIO(co,c)), precio:r2(toNIO(pr,c)), costoUSD: c==="USD"? r2(co) : r2(co/tasa), precioUSD: c==="USD"? r2(pr) : r2(pr/tasa), monedaOrig:c,
-    stock:st, estado: st>0 ? "existente" : (old.estado && old.estado!=="existente" ? old.estado : "agotado"), vence:$("#pVence").value||"", nota:$("#pNota").value.trim() });
+    stock:st, estado: st>0 ? "existente" : (old.estado && old.estado!=="existente" ? old.estado : "agotado"), vence:$("#pVence").value||"", nota:$("#pNota").value.trim(), descuento:Math.min(90,Math.max(0,Math.round(num($("#pDesc").value)))) });
   delete doc.id;
   if(!pEditing) doc.creado=new Date().toISOString();
   const btn=$("#pSave"); btn.disabled=true;
@@ -1285,16 +1289,33 @@ function start(){
   unsubs.push(onSnapshot(doc(fs,"config","moneda"), s=>{ const t=s.exists() && Number(s.data().tasa); if(t>1){ tasa=t; render(); } }, ()=>{}));
   unsubs.push(onSnapshot(query(collection(fs,"productos"),limit(2000)), s=>{
     prods = s.docs.map(d=>Object.assign({id:d.id}, d.data()));
-    status(); renderInv(); checkImport();
+    status(); renderInv(); checkImport(); syncCatalogo();
   }, e=>console.error(e)));
   if(canEdit){
     unsubs.push(onSnapshot(query(collection(fs,"movs"),orderBy("fecha","desc"),limit(3000)), s=>{
       rows = s.docs.map(d=>Object.assign({id:d.id}, d.data()));
       status(); render(); checkImport();
     }, e=>console.error(e)));
+    unsubs.push(onSnapshot(collection(fs,"catalogo"), s=>{ pubMap={}; s.docs.forEach(d=>pubMap[d.id]=d.data()); syncCatalogo(); }, e=>console.error("catalogo",e)));
     unsubs.push(onSnapshot(collection(fs,"perfiles"), s=>{ perfiles=s.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPerfiles(); }, ()=>{}));
   }
   render();
+}
+/* ---------- catálogo público (página web dtallesany.netlify.app) ----------
+   Copia solo código, precio, disponibilidad y descuento a la colección pública "catalogo".
+   Nunca copia costos, ganancias ni clientes. */
+let pubMap=null, pubTimer=null;
+function pubDoc(p){ return {codigo:p.codigo||p.id, negocio:p.negocio||"", precioUSD: p.precioUSD!=null ? r2(num(p.precioUSD)) : r2(num(p.precio)/tasa), disponible: num(p.stock)>0, descuento: Math.round(num(p.descuento))}; }
+function syncCatalogo(){
+  if(!canEdit || pubMap===null) return;
+  clearTimeout(pubTimer);
+  pubTimer=setTimeout(async()=>{
+    const writes=[]; const seen=new Set();
+    for(const p of prods){ const d=pubDoc(p); seen.add(p.id); const o=pubMap[p.id];
+      if(!o || o.precioUSD!==d.precioUSD || o.disponible!==d.disponible || (o.descuento||0)!==d.descuento || o.negocio!==d.negocio) writes.push([p.id,Object.assign(d,{actualizado:new Date().toISOString()})]); }
+    for(const id in pubMap){ if(!seen.has(id) && pubMap[id].disponible) writes.push([id,Object.assign({},pubMap[id],{disponible:false,actualizado:new Date().toISOString()})]); }
+    for(let i=0;i<writes.length;i+=400){ const wb=writeBatch(fs); writes.slice(i,i+400).forEach(([id,d])=>wb.set(doc(fs,"catalogo",id),d)); try{ await wb.commit(); }catch(x){ console.error("catalogo",x); return; } }
+  },1500);
 }
 function status(){ $("#status").textContent = (canEdit? rows.length+" movimientos · " : "")+prods.length+" productos"; }
 

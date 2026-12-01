@@ -37,6 +37,13 @@ service cloud.firestore {
         || (activo() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'estado']));
     }
 
+    // Catálogo público de la página web: cualquiera lo lee (solo trae código, precio,
+    // disponibilidad y descuento; nada de costos). Solo los perfiles activos lo actualizan.
+    match /catalogo/{id} {
+      allow read: if true;
+      allow write: if activo();
+    }
+
     // Tasa de cambio
     match /config/{id} {
       allow read: if activo();
