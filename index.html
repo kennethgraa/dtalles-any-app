@@ -116,6 +116,10 @@ th{text-align:left;font-weight:500;font-size:11.5px;letter-spacing:.14em;text-tr
 td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 td.amt,th.amt{text-align:right;white-space:nowrap}
 tr.rowbtn{cursor:pointer}
+tr.cancelada td{opacity:.55}
+tr.cancelada .desc,tr.cancelada .amt{text-decoration:line-through}
+.chip.anul{background:#eee;color:#666}
+.cnote{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:10px}
 tr.rowbtn:hover td{background:var(--petal)}
 .desc{font-weight:500}
 .sub{font-size:12.5px;color:var(--muted)}
@@ -417,10 +421,15 @@ body.vend .fin{display:none!important}
       </div>
       <div class="field"><label for="fNota">Nota</label><textarea id="fNota" rows="2" maxlength="300" placeholder="Opcional"></textarea></div>
       <p class="hint" id="formErr" role="alert" style="color:var(--bad)" hidden></p>
+      <div id="cancelNote" class="cnote" hidden></div>
+      <div id="anulConfirm" class="confirm" hidden><span id="anulMsg">¿Cancelar esta venta?</span>
+        <span style="display:flex;gap:8px"><button type="button" class="btn small ghost" id="anulNo">No</button><button type="button" class="btn small" id="anulYes" style="background:var(--bad)">Sí, cancelar venta</button></span></div>
       <div id="delConfirm" class="confirm" hidden><span id="delMsg">¿Borrar este movimiento? No se puede deshacer.</span>
         <span style="display:flex;gap:8px"><button type="button" class="btn small ghost" id="delNo">Cancelar</button><button type="button" class="btn small" id="delYes" style="background:var(--bad)">Borrar</button></span></div>
       <div class="actions">
         <button type="button" class="danger" id="delBtn" hidden>Borrar</button>
+        <button type="button" class="danger" id="anulBtn" hidden>Cancelar venta</button>
+        <button type="button" class="danger" id="reactBtn" hidden style="color:var(--ok)">Reactivar venta</button>
         <span style="display:flex;gap:10px;margin-left:auto">
           <button type="button" class="btn ghost" id="cancelBtn">Cancelar</button>
           <button type="submit" class="btn" id="saveBtn">Guardar</button>
@@ -525,7 +534,7 @@ const TIPO_HINT = {
 };
 const isIn = t => t==="venta"||t==="otro";
 
-let rows = [], prods = [];
+let rows = [], allMovs = [], prods = [];
 let db = null, canEdit = false, downloads = null, isVend = false;
 let biz = "all", range = "month";
 const now = new Date();
@@ -598,7 +607,7 @@ function render(){
   $("#kDebt").textContent=money(pendTotal);
   $("#kDebtS").textContent = allPend.length ? allPend.length+(allPend.length===1?" venta sin cobrar":" ventas sin cobrar")+" (todas las fechas)" : "Nadie te debe";
 
-  renderChart(scope); renderSplit(period); renderCats(period); renderTable(period); renderDebts(allPend); renderInv();
+  renderChart(scope); renderSplit(period); renderCats(period); renderTable(allMovs.filter(inBiz).filter(inPeriod)); renderDebts(allPend); renderInv();
 }
 
 function renderChart(scope){
@@ -670,22 +679,23 @@ function renderTable(period){
   const q=$("#q").value.trim().toLowerCase(), ft=$("#fType").value;
   const list = period.filter(r=>(!ft||r.tipo===ft) && (!q || [r.descripcion,r.cliente,r.proveedor,r.categoria,r.nota,r.canal,r.codigo].join(" ").toLowerCase().includes(q)))
     .sort((a,b)=> (b.fecha||"").localeCompare(a.fecha||"") || (b.creado||"").localeCompare(a.creado||""));
-  if(!rows.length){
+  if(!allMovs.length){
     $("#tableArea").innerHTML=`<div class="empty"><span class="script">Empecemos</span><p>Todavía no hay movimientos. Registrá tu primera venta, gasto o compra con <b>＋ Nuevo movimiento</b> y el resumen se arma solo.</p>${canEdit?'<button class="btn" type="button" data-act="add">＋ Registrar el primero</button>':""}</div>`;
     return;
   }
   if(!list.length){ $("#tableArea").innerHTML=`<div class="empty"><p>No hay movimientos con estos filtros en este periodo.</p></div>`; return; }
-  const total=list.reduce((a,r)=>a+(r.tipo==="venta"? num(r.monto)-num(r.costo)-num(r.comision) : r.tipo==="gasto"? -num(r.monto) : 0),0);
+  const total=list.filter(r=>r.estado!=="cancelada").reduce((a,r)=>a+(r.tipo==="venta"? num(r.monto)-num(r.costo)-num(r.comision) : r.tipo==="gasto"? -num(r.monto) : 0),0);
   $("#tableArea").innerHTML=`<table><thead><tr><th>Fecha</th><th>Detalle</th><th>Negocio</th><th>Tipo</th><th>Pago</th><th class="amt">Monto</th></tr></thead><tbody>`+
   list.map(r=>{
     const inc=isIn(r.tipo); const who = r.tipo==="venta"? r.cliente : (r.tipo==="compra"? r.proveedor : "");
-    const gan = r.tipo==="venta" && (r.costo||r.comision) ? `<div class="sub">ganancia ${esc(money(num(r.monto)-num(r.costo)-num(r.comision)))}</div>` : "";
-    return `<tr class="rowbtn" data-id="${esc(r.id)}" tabindex="0">
+    const gan = r.tipo==="venta" && r.estado!=="cancelada" && (r.costo||r.comision) ? `<div class="sub">ganancia ${esc(money(num(r.monto)-num(r.costo)-num(r.comision)))}</div>` : "";
+    const anul=r.estado==="cancelada";
+    return `<tr class="rowbtn${anul?" cancelada":""}" data-id="${esc(r.id)}" tabindex="0">
       <td class="num" style="white-space:nowrap">${esc(fmtDate(r.fecha))}</td>
       <td><div class="desc">${esc(r.descripcion||r.categoria||TIPO[r.tipo])}</div><div class="sub">${esc([r.codigo, r.categoria, who, r.tipo==="venta"?r.canal:"", r.por?"por "+r.por:""].filter(Boolean).join(" · "))}</div></td>
       <td><span class="chip ${r.negocio==="makeup"?"mk":"dt"}">${esc(BIZ[r.negocio]||"")}</span></td>
       <td>${esc(TIPO[r.tipo]||"")}</td>
-      <td>${r.estado==="pendiente"&&r.tipo==="venta"?'<span class="chip pend">Pendiente</span>':esc(r.metodo||"")}</td>
+      <td>${anul?'<span class="chip anul">Cancelada</span>':r.estado==="pendiente"&&r.tipo==="venta"?'<span class="chip pend">Pendiente</span>':esc(r.metodo||"")}</td>
       <td class="amt num ${inc?"in":"out"}">${inc?"+":"−"} ${esc(money(num(r.monto)))}${r.monedaOrig==="USD"&&cur!=="USD"?`<div class="sub">${esc(moneyIn(num(r.montoOrig),"USD"))}</div>`:""}${gan}</td></tr>`;
   }).join("")+`</tbody><tfoot><tr><td colspan="5" class="sub" style="text-align:right">${list.length} movimientos · ganancia de lo mostrado</td><td class="amt num" style="font-weight:500">${esc(money(total))}</td></tr></tfoot></table>`;
 }
@@ -811,6 +821,12 @@ function openForm(r, preset){
   fillProdSelect(r? r.codigo||"" : "");
   if(preset && preset.codigo){ $("#fProd").value=preset.codigo; onProdPick(); }
   $("#delBtn").hidden=!r; $("#delConfirm").hidden=true; $("#formErr").hidden=true;
+  const anul = !!(r && r.estado==="cancelada");
+  $("#anulBtn").hidden = !(r && r.tipo==="venta" && !anul); $("#anulConfirm").hidden=true;
+  $("#reactBtn").hidden = !anul; $("#saveBtn").hidden = anul;
+  $("#cancelNote").hidden = !anul;
+  if(anul) $("#cancelNote").textContent = "Venta cancelada"+(r.canceladaEl?" el "+fmtDate(r.canceladaEl):"")+(r.canceladaPor?" por "+r.canceladaPor:"")+(r.codigo?". El producto "+r.codigo+" ya regresó al inventario":"")+". No cuenta en ventas ni ganancias.";
+  if(anul) $("#fEstado").value = r.estadoAntes||"pagado";
   $("#scrim").hidden=false; $("#drawer").hidden=false;
   setTimeout(()=>$("#fMonto").focus(),30);
 }
@@ -838,7 +854,8 @@ async function save(e){
   doc.por = ME ? (ME.nombre||ME.email) : "";
   const btn=$("#saveBtn"); btn.disabled=true;
   try{
-    const old = editing ? (rows.find(r=>r.id===editing)||{}) : null;
+    const old = editing ? (allMovs.find(r=>r.id===editing)||{}) : null;
+    if(old && old.estado==="cancelada"){ btn.disabled=false; return; }
     if(old){ doc.creado=old.creado||new Date().toISOString(); if(old.importado) doc.importado=true; await db.collection("movs").doc(editing).set(doc); }
     else { doc.creado=new Date().toISOString(); await db.collection("movs").add(doc); }
     const oldCod = old && old.tipo==="venta" ? (old.codigo||"") : "";
@@ -1147,8 +1164,8 @@ $("#q").addEventListener("input",render); $("#fType").addEventListener("change",
 $("#iq").addEventListener("input",renderInv); $("#iEstado").addEventListener("change",renderInv); $("#iCat").addEventListener("change",renderInv);
 $("#addBtn").addEventListener("click",()=>openForm(null));
 $("#addProd").addEventListener("click",()=>openProd(null));
-$("#tableArea").addEventListener("click",e=>{ if(e.target.closest('[data-act="add"]')) return openForm(null); const tr=e.target.closest("tr[data-id]"); if(tr) openForm(rows.find(r=>r.id===tr.dataset.id)); });
-$("#tableArea").addEventListener("keydown",e=>{ if(e.key!=="Enter") return; const tr=e.target.closest("tr[data-id]"); if(tr) openForm(rows.find(r=>r.id===tr.dataset.id)); });
+$("#tableArea").addEventListener("click",e=>{ if(e.target.closest('[data-act="add"]')) return openForm(null); const tr=e.target.closest("tr[data-id]"); if(tr) openForm(allMovs.find(r=>r.id===tr.dataset.id)); });
+$("#tableArea").addEventListener("keydown",e=>{ if(e.key!=="Enter") return; const tr=e.target.closest("tr[data-id]"); if(tr) openForm(allMovs.find(r=>r.id===tr.dataset.id)); });
 $("#invArea").addEventListener("click",e=>{
   const sb=e.target.closest("[data-sell]"); if(sb){ const p=prods.find(x=>x.id===sb.dataset.sell); if(p) openForm(null,{negocio:p.negocio,codigo:p.id}); return; }
   const tr=e.target.closest("tr[data-pid]"); if(tr) openProd(prods.find(p=>p.id===tr.dataset.pid));
@@ -1167,10 +1184,29 @@ $("#fMon").addEventListener("change",()=>{ comiTouched=false; updConv(); });
 $("#form").addEventListener("submit",save);
 $("#cancelBtn").addEventListener("click",closeAll); $("#scrim").addEventListener("click",closeAll); $("#pCancel").addEventListener("click",closeAll);
 document.addEventListener("keydown",e=>{ if(e.key==="Escape" && $("#scrim").hidden===false) closeAll(); });
-$("#delBtn").addEventListener("click",()=>{ const r=rows.find(x=>x.id===editing)||{}; $("#delMsg").textContent = r.codigo && (r.tipo==="venta"||/Canje|Regalo/.test(r.categoria||"")) ? "¿Borrar este movimiento? El producto "+r.codigo+" vuelve al inventario." : "¿Borrar este movimiento? No se puede deshacer."; $("#delConfirm").hidden=false; });
+$("#delBtn").addEventListener("click",()=>{ const r=allMovs.find(x=>x.id===editing)||{}; $("#anulConfirm").hidden=true; $("#delMsg").textContent = r.codigo && r.estado!=="cancelada" && (r.tipo==="venta"||/Canje|Regalo/.test(r.categoria||"")) ? "¿Borrar este movimiento? El producto "+r.codigo+" vuelve al inventario." : "¿Borrar este movimiento? No se puede deshacer."; $("#delConfirm").hidden=false; });
 $("#delNo").addEventListener("click",()=>{ $("#delConfirm").hidden=true; });
-$("#delYes").addEventListener("click",async()=>{ if(!editing) return; const r=rows.find(x=>x.id===editing)||{};
-  try{ await db.collection("movs").doc(editing).delete(); if(r.codigo && (r.tipo==="venta"||/Canje|Regalo/.test(r.categoria||""))) await adjStock(r.codigo,+1); toast("Movimiento borrado"); closeAll(); }
+$("#anulBtn").addEventListener("click",()=>{ const r=allMovs.find(x=>x.id===editing)||{}; $("#delConfirm").hidden=true;
+  $("#anulMsg").textContent = "¿Cancelar esta venta?"+(r.codigo?" El producto "+r.codigo+" regresa al inventario y":" Ya")+" no va a contar en ventas ni ganancias. Queda en el historial como cancelada.";
+  $("#anulConfirm").hidden=false; });
+$("#anulNo").addEventListener("click",()=>{ $("#anulConfirm").hidden=true; });
+$("#anulYes").addEventListener("click",async()=>{ if(!editing||!db) return; const r=allMovs.find(x=>x.id===editing)||{}; if(r.estado==="cancelada") return;
+  const b=$("#anulYes"); b.disabled=true;
+  try{
+    await db.collection("movs").doc(editing).update({estado:"cancelada", estadoAntes:r.estado||"pagado", canceladaEl:today(), canceladaPor: ME?(ME.nombre||ME.email):""});
+    if(r.codigo) await adjStock(r.codigo,+1);
+    toast(r.codigo? "Venta cancelada · "+r.codigo+" regresó al inventario" : "Venta cancelada"); closeAll();
+  }catch(x){ toast("No se pudo cancelar. Intentá otra vez."); }
+  finally{ b.disabled=false; } });
+$("#reactBtn").addEventListener("click",async()=>{ if(!editing||!db) return; const r=allMovs.find(x=>x.id===editing)||{}; if(r.estado!=="cancelada") return;
+  if(r.codigo){ const p=prods.find(x=>x.id===r.codigo); if(!p||num(p.stock)<1){ toast("El producto "+r.codigo+" ya no está en el inventario; no se puede reactivar."); return; } }
+  try{
+    await db.collection("movs").doc(editing).update({estado:r.estadoAntes||"pagado", canceladaEl:"", canceladaPor:"", estadoAntes:""});
+    if(r.codigo) await adjStock(r.codigo,-1);
+    toast(r.codigo? "Venta reactivada · "+r.codigo+" salió del inventario" : "Venta reactivada"); closeAll();
+  }catch(x){ toast("No se pudo reactivar. Intentá otra vez."); } });
+$("#delYes").addEventListener("click",async()=>{ if(!editing) return; const r=allMovs.find(x=>x.id===editing)||{};
+  try{ await db.collection("movs").doc(editing).delete(); if(r.codigo && r.estado!=="cancelada" && (r.tipo==="venta"||/Canje|Regalo/.test(r.categoria||""))) await adjStock(r.codigo,+1); toast("Movimiento borrado"); closeAll(); }
   catch(x){ toast("No se pudo borrar. Intentá otra vez."); } });
 $("#pBiz").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; pform.biz=b.dataset.v; if(!pEditing) $("#pCod").value=nextCode(pform.biz); syncPForm(); });
 ["#pCosto","#pPrecio","#pStock"].forEach(s=>$(s).addEventListener("input",updPCalc)); $("#pMon").addEventListener("change",updPCalc);
@@ -1293,7 +1329,8 @@ function start(){
   }, e=>console.error(e)));
   if(canEdit){
     unsubs.push(onSnapshot(query(collection(fs,"movs"),orderBy("fecha","desc"),limit(3000)), s=>{
-      rows = s.docs.map(d=>Object.assign({id:d.id}, d.data()));
+      allMovs = s.docs.map(d=>Object.assign({id:d.id}, d.data()));
+      rows = allMovs.filter(r=>r.estado!=="cancelada");
       status(); render(); checkImport();
     }, e=>console.error(e)));
     unsubs.push(onSnapshot(collection(fs,"catalogo"), s=>{ pubMap={}; s.docs.forEach(d=>pubMap[d.id]=d.data()); syncCatalogo(); }, e=>console.error("catalogo",e)));
