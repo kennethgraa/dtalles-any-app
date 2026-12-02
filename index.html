@@ -166,6 +166,11 @@ tr.rowbtn:hover td{background:var(--petal)}
 .calc .row{display:flex;justify-content:space-between;gap:8px}
 .check{display:flex;gap:8px;align-items:flex-start;font-size:14px}
 .check input{margin-top:4px}
+.phbox{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.phbox .ph{position:relative;width:84px;height:84px;border-radius:12px;overflow:hidden;border:1px solid var(--line,#e6d6cf);background:#f6eeea}
+.phbox .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.phbox .ph button{position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:16px;line-height:1;cursor:pointer}
+.phbox .ph span{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);color:#fff;font-size:10.5px;text-align:center;padding:2px 0}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 20px);background:var(--ink);color:var(--petal);padding:10px 18px;border-radius:var(--r-pill);font-size:14px;z-index:30;max-width:calc(100% - 32px)}
 .ro{background:var(--blush);color:var(--berry);border-radius:12px;padding:10px 14px;font-size:14px}
 .rate{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted);flex-wrap:wrap}
@@ -458,6 +463,14 @@ body.vend .fin{display:none!important}
       <div class="two">
         <div class="field"><label for="pMarca">Marca</label><input id="pMarca" type="text" maxlength="60"></div>
         <div class="field"><label for="pTono">Tono / color</label><input id="pTono" type="text" maxlength="60"></div>
+      </div>
+      <div class="field"><span class="lbl">Fotos para la página</span>
+        <div class="phbox" id="pPhotos"></div>
+        <input id="pFile" type="file" accept="image/*" multiple hidden>
+        <div><button type="button" class="btn ghost small" id="pAddPh">Agregar fotos</button></div>
+      </div>
+      <label class="check"><input type="checkbox" id="pPub" checked> <span>Publicar en la página (catálogo)</span></label>
+      <div class="field" style="margin-top:-6px"><p class="hint">Hasta 3 fotos; la primera es la principal. Si el producto es nuevo, aparece en la página con estas fotos, su precio y su descuento. Las fotos se achican solas.</p>
       </div>
       <div class="two">
         <div class="field"><label for="pCosto">Costo (todo incluido)</label><div class="amtrow"><input id="pCosto" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00"><select id="pMon" aria-label="Moneda de costo y precio"><option value="USD">US$</option><option value="NIO">C$</option></select></div></div>
@@ -887,6 +900,34 @@ function updPCalc(){
     (pform.biz==="dtalles"&&pr>0?`<div class="row sub"><span>Comisión de venta 10%</span><span>${esc(moneyIn(pr*0.1,c))} → te quedan ${esc(moneyIn(g-pr*0.1,c))}</span></div>`:"")+
     (st>1&&co>0?`<div class="row sub"><span>Invertido en ${st} unidades</span><span>${esc(moneyIn(co*st,c))}</span></div>`:"");
 }
+let pPhotos=[];
+const MAXPH=3;
+function renderPh(){
+  $("#pPhotos").innerHTML=pPhotos.map((s,i)=>`<div class="ph"><img src="${s}" alt="Foto ${i+1}"><button type="button" data-rm="${i}" aria-label="Quitar foto ${i+1}">×</button>${i===0?"<span>Principal</span>":""}</div>`).join("");
+  const b=$("#pAddPh"); b.textContent=pPhotos.length?"Agregar otra foto":"Agregar fotos"; b.hidden=pPhotos.length>=MAXPH;
+}
+async function shrinkPhoto(file){
+  let src, w, h, close=()=>{};
+  try{ const bmp=await createImageBitmap(file,{imageOrientation:"from-image"}); src=bmp; w=bmp.width; h=bmp.height; close=()=>bmp.close&&bmp.close(); }
+  catch(e){
+    const url=URL.createObjectURL(file); const im=new Image(); im.src=url; await im.decode(); src=im; w=im.naturalWidth; h=im.naturalHeight; close=()=>URL.revokeObjectURL(url);
+  }
+  const k=Math.min(1, 900/Math.max(w,h)); const cw=Math.max(1,Math.round(w*k)), ch=Math.max(1,Math.round(h*k));
+  const c=document.createElement("canvas"); c.width=cw; c.height=ch; const x=c.getContext("2d");
+  x.fillStyle="#fff"; x.fillRect(0,0,cw,ch); x.drawImage(src,0,0,cw,ch); close();
+  return c.toDataURL("image/jpeg",.8);
+}
+$("#pAddPh").addEventListener("click",()=>$("#pFile").click());
+$("#pFile").addEventListener("change",async e=>{
+  const err=$("#pErr"); err.hidden=true;
+  const files=[...e.target.files].filter(f=>f.type.startsWith("image/")).slice(0,MAXPH-pPhotos.length);
+  e.target.value="";
+  for(const f of files){
+    try{ pPhotos.push(await shrinkPhoto(f)); }catch(x){ err.textContent="No pude leer una de las fotos. Probá con otra."; err.hidden=false; }
+  }
+  renderPh();
+});
+$("#pPhotos").addEventListener("click",e=>{ const b=e.target.closest("[data-rm]"); if(!b) return; pPhotos.splice(+b.dataset.rm,1); renderPh(); });
 function openProd(p){
   if(!canEdit) return;
   pEditing = p ? p.id : null;
@@ -901,6 +942,8 @@ function openProd(p){
   $("#pCosto").value = p ? (c==="USD" && p.costoUSD!=null ? p.costoUSD : r2(fromNIO(num(p.costo),c))) : "";
   $("#pPrecio").value = p ? (c==="USD" && p.precioUSD!=null ? p.precioUSD : r2(fromNIO(num(p.precio),c))) : "";
   $("#pDesc").value = p && num(p.descuento) ? num(p.descuento) : ""; $("#pStock").value = p ? num(p.stock) : 1; $("#pVence").value = p? p.vence||"" : ""; $("#pNota").value = p? p.nota||"" : "";
+  pPhotos = p && Array.isArray(p.fotos) ? p.fotos.slice(0,MAXPH) : []; renderPh();
+  $("#pPub").checked = p ? p.publicar!==false : true;
   $("#pBuy").checked=false; $("#pBuyWrap").hidden=!!p;
   $("#pDelBtn").hidden=!p; $("#pOutBtn").hidden=!(p&&num(p.stock)>0); $("#pSell").hidden=!(p&&num(p.stock)>0);
   $("#pOut").hidden=true; $("#pDelConfirm").hidden=true; $("#pErr").hidden=true;
@@ -917,8 +960,11 @@ async function saveProd(e){
   if(!codigo){ err.textContent="Poné un código, por ejemplo DA239."; err.hidden=false; return; }
   if(!pEditing && prods.some(p=>p.id===codigo)){ err.textContent="Ya existe un producto con el código "+codigo+"."; err.hidden=false; return; }
   if(!nombre){ err.textContent="Escribí el nombre del producto."; err.hidden=false; return; }
+  const pub=$("#pPub").checked;
+  if(!pEditing && pub && !pPhotos.length){ err.textContent="Agregá al menos una foto para publicarlo en la página, o desmarcá “Publicar en la página”."; err.hidden=false; return; }
+  if(pPhotos.join("").length>900000){ err.textContent="Las fotos pesan demasiado. Quitá una e intentá otra vez."; err.hidden=false; return; }
   const old = pEditing ? prods.find(p=>p.id===pEditing)||{} : {};
-  const doc = Object.assign({}, old, { codigo, negocio:pform.biz, nombre, categoria:$("#pCat").value.trim(), marca:$("#pMarca").value.trim(), tono:$("#pTono").value.trim(),
+  const doc = Object.assign({}, old, { fotos:pPhotos.slice(), publicar:pub, codigo, negocio:pform.biz, nombre, categoria:$("#pCat").value.trim(), marca:$("#pMarca").value.trim(), tono:$("#pTono").value.trim(),
     costo:r2(toNIO(co,c)), precio:r2(toNIO(pr,c)), costoUSD: c==="USD"? r2(co) : r2(co/tasa), precioUSD: c==="USD"? r2(pr) : r2(pr/tasa), monedaOrig:c,
     stock:st, estado: st>0 ? "existente" : (old.estado && old.estado!=="existente" ? old.estado : "agotado"), vence:$("#pVence").value||"", nota:$("#pNota").value.trim(), descuento:Math.min(90,Math.max(0,Math.round(num($("#pDesc").value)))) });
   delete doc.id;
@@ -1342,14 +1388,22 @@ function start(){
    Copia solo código, precio, disponibilidad y descuento a la colección pública "catalogo".
    Nunca copia costos, ganancias ni clientes. */
 let pubMap=null, pubTimer=null;
-function pubDoc(p){ return {codigo:p.codigo||p.id, negocio:p.negocio||"", precioUSD: p.precioUSD!=null ? r2(num(p.precioUSD)) : r2(num(p.precio)/tasa), disponible: num(p.stock)>0, descuento: Math.round(num(p.descuento))}; }
+function pubDoc(p){
+  const pub=p.publicar!==false;
+  const d={codigo:p.codigo||p.id, negocio:p.negocio||"", precioUSD: p.precioUSD!=null ? r2(num(p.precioUSD)) : r2(num(p.precio)/tasa), disponible: num(p.stock)>0, descuento: Math.round(num(p.descuento)),
+    publicar:pub, nombre:p.nombre||"", marca:p.marca||"", tono:p.tono||"", categoria:p.categoria||""};
+  if(pub && Array.isArray(p.fotos) && p.fotos.length) d.fotos=p.fotos.slice(0,3);
+  return d;
+}
+const PUBKEYS=["precioUSD","disponible","descuento","negocio","publicar","nombre","marca","tono","categoria"];
+const pubSame=(o,d)=>!!o && PUBKEYS.every(k=>(o[k]===undefined&&k==="descuento"?0:o[k])===d[k]) && JSON.stringify(o.fotos||[])===JSON.stringify(d.fotos||[]);
 function syncCatalogo(){
   if(!canEdit || pubMap===null) return;
   clearTimeout(pubTimer);
   pubTimer=setTimeout(async()=>{
     const writes=[]; const seen=new Set();
     for(const p of prods){ const d=pubDoc(p); seen.add(p.id); const o=pubMap[p.id];
-      if(!o || o.precioUSD!==d.precioUSD || o.disponible!==d.disponible || (o.descuento||0)!==d.descuento || o.negocio!==d.negocio) writes.push([p.id,Object.assign(d,{actualizado:new Date().toISOString()})]); }
+      if(!pubSame(o,d)) writes.push([p.id,Object.assign(d,{actualizado:new Date().toISOString()})]); }
     for(const id in pubMap){ if(!seen.has(id) && pubMap[id].disponible) writes.push([id,Object.assign({},pubMap[id],{disponible:false,actualizado:new Date().toISOString()})]); }
     for(let i=0;i<writes.length;i+=400){ const wb=writeBatch(fs); writes.slice(i,i+400).forEach(([id,d])=>wb.set(doc(fs,"catalogo",id),d)); try{ await wb.commit(); }catch(x){ console.error("catalogo",x); return; } }
   },1500);
