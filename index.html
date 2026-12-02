@@ -166,6 +166,11 @@ tr.rowbtn:hover td{background:var(--petal)}
 .calc .row{display:flex;justify-content:space-between;gap:8px}
 .check{display:flex;gap:8px;align-items:flex-start;font-size:14px}
 .check input{margin-top:4px}
+.calcbox{border:1px dashed var(--line,#e5cfd0);border-radius:14px;padding:12px;margin:4px 0 10px;background:rgba(255,255,255,.5)}
+.calctt{font-weight:500;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.calctt .link{font-size:12px}
+#pCostCalc .row{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:2px 0}
+#pCostCalc .row.tot{font-weight:600;border-top:1px solid rgba(0,0,0,.12);margin-top:4px;padding-top:6px}
 .phbox{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .phbox .ph{position:relative;width:84px;height:84px;border-radius:12px;overflow:hidden;border:1px solid var(--line,#e6d6cf);background:#f6eeea}
 .phbox .ph img{width:100%;height:100%;object-fit:cover;display:block}
@@ -472,6 +477,25 @@ body.vend .fin{display:none!important}
       <label class="check"><input type="checkbox" id="pPub" checked> <span>Publicar en la página (catálogo)</span></label>
       <div class="field" style="margin-top:-6px"><p class="hint">Hasta 3 fotos; la primera es la principal. Si el producto es nuevo, aparece en la página con estas fotos, su precio y su descuento. Las fotos se achican solas.</p>
       </div>
+      <div class="calcbox" id="pCostBox">
+        <div class="calctt">Calculadora de costo <button type="button" class="link" id="pRatesBtn">Cambiar porcentajes</button></div>
+        <div class="two">
+          <div class="field"><label for="pBase">Compré el producto a (US$)</label><input id="pBase" type="number" inputmode="decimal" min="0" step="0.01" placeholder="20.00"></div>
+          <div class="field"><label for="pPeso">Peso (lb)</label><input id="pPeso" type="number" inputmode="decimal" min="0" step="0.1" placeholder="1.5"></div>
+        </div>
+        <div id="pRates" hidden>
+          <div class="two">
+            <div class="field"><label for="rTax">Taxes (%)</label><input id="rTax" type="number" inputmode="decimal" min="0" step="0.1"></div>
+            <div class="field"><label for="rCom">Comisión de compra (%)</label><input id="rCom" type="number" inputmode="decimal" min="0" step="0.1"></div>
+          </div>
+          <div class="two">
+            <div class="field"><label for="rLb">Transporte (US$ por lb)</label><input id="rLb" type="number" inputmode="decimal" min="0" step="0.05"></div>
+            <div class="field"><label for="rCol">Colectivo (% de venta)</label><input id="rCol" type="number" inputmode="decimal" min="0" step="0.1"></div>
+          </div>
+          <button type="button" class="btn ghost small" id="rSave">Guardar porcentajes</button>
+        </div>
+        <div class="pcalc" id="pCostCalc"></div>
+      </div>
       <div class="two">
         <div class="field"><label for="pCosto">Costo (todo incluido)</label><div class="amtrow"><input id="pCosto" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00"><select id="pMon" aria-label="Moneda de costo y precio"><option value="USD">US$</option><option value="NIO">C$</option></select></div></div>
         <div class="field"><label for="pPrecio">Precio de venta</label><input id="pPrecio" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00"></div>
@@ -537,6 +561,9 @@ const CATS = {
   gasto:{dtalles:GASTOS, makeup:GASTOS},
   retiro:{dtalles:["Retiro personal"], makeup:["Retiro personal"]}
 };
+const COSTO_DEF = {tax:7, com:20, lb:2.5, col:10};
+let COSTO = Object.assign({}, COSTO_DEF);
+try{ const j=JSON.parse(localStorage.getItem("dta_costo")||"null"); if(j) COSTO=Object.assign({},COSTO_DEF,j); }catch(_){}
 const COMISION_PCT = {dtalles:0.10, makeup:0};   // comisión de venta por defecto (tu Excel usa 10% en D'talles)
 const TIPO_HINT = {
   venta:"Elegí el producto del inventario y se llenan solos el precio y el costo. Al guardar, el producto sale del inventario.",
@@ -792,7 +819,7 @@ function updConv(){
   const v=parseFloat($("#fMonto").value), c=$("#fMon").value;
   $("#fConv").textContent = !(v>0) ? "" : c==="USD" ? "= "+moneyIn(v*tasa,"NIO") : "= "+moneyIn(v/tasa,"USD");
   if(form.tipo==="venta"){
-    if(!comiTouched){ const pct=COMISION_PCT[form.biz]||0; $("#fComi").value = v>0&&pct ? r2(v*pct) : (pct?"":"0"); }
+    if(!comiTouched){ const pct=form.biz==="dtalles"?COSTO.col/100:(COMISION_PCT[form.biz]||0); $("#fComi").value = v>0&&pct ? r2(v*pct) : (pct?"":"0"); }
     const co=num($("#fCosto").value), cm2=num($("#fComi").value), g=(v||0)-co-cm2;
     $("#saleCalc").innerHTML = `<div class="row"><span>Precio</span><span>${esc(moneyIn(v||0,c))}</span></div><div class="row"><span>− costo y comisión</span><span>${esc(moneyIn(co+cm2,c))}</span></div><div class="row" style="font-weight:500;color:${g<0?"var(--bad)":"var(--ok)"}"><span>Ganancia de esta venta</span><span>${esc(moneyIn(g,c))}</span></div>`;
   }
@@ -897,9 +924,27 @@ function updPCalc(){
   const g=pr-co;
   $("#pCalc").innerHTML = `<div class="row"><span>Ganancia por unidad</span><span style="color:${g<0?"var(--bad)":"var(--ok)"}">${esc(moneyIn(g,c))}${pr>0?" · "+Math.round(g/pr*100)+"%":""}</span></div>`+
     (c==="USD"&&co>0?`<div class="row sub"><span>En córdobas</span><span>costo ${esc(moneyIn(co*tasa,"NIO"))} · precio ${esc(moneyIn(pr*tasa,"NIO"))}</span></div>`:"")+
-    (pform.biz==="dtalles"&&pr>0?`<div class="row sub"><span>Comisión de venta 10%</span><span>${esc(moneyIn(pr*0.1,c))} → te quedan ${esc(moneyIn(g-pr*0.1,c))}</span></div>`:"")+
+    (pform.biz==="dtalles"&&pr>0?`<div class="row sub"><span>Colectivo ${COSTO.col}%</span><span>${esc(moneyIn(pr*COSTO.col/100,c))} → te quedan ${esc(moneyIn(g-pr*COSTO.col/100,c))}</span></div>`:"")+
     (st>1&&co>0?`<div class="row sub"><span>Invertido en ${st} unidades</span><span>${esc(moneyIn(co*st,c))}</span></div>`:"");
 }
+function costCalc(auto){
+  const base=num($("#pBase").value), lb=num($("#pPeso").value), c=$("#pMon").value, box=$("#pCostCalc");
+  if(!(base>0)){ box.innerHTML=""; return; }
+  const tax=base*COSTO.tax/100, com=base*COSTO.com/100, tr=lb*COSTO.lb, tot=base+tax+com+tr;
+  const f=n=>moneyIn(n,"USD");
+  box.innerHTML=`<div class="row"><span>Producto</span><span>${esc(f(base))}</span></div><div class="row"><span>Taxes ${COSTO.tax}%</span><span>${esc(f(tax))}</span></div><div class="row"><span>Comisión de compra ${COSTO.com}%</span><span>${esc(f(com))}</span></div><div class="row"><span>Transporte ${lb||0} lb × ${esc(f(COSTO.lb))}</span><span>${esc(f(tr))}</span></div><div class="row tot"><span>Costo total</span><span>${esc(f(tot))}${c==="NIO"?" = "+esc(moneyIn(tot*tasa,"NIO")):""}</span></div>`;
+  if(auto){ $("#pCosto").value = r2(c==="USD" ? tot : tot*tasa); updPCalc(); }
+}
+["#pBase","#pPeso"].forEach(x=>$(x).addEventListener("input",()=>costCalc(true)));
+$("#pMon").addEventListener("change",()=>costCalc(true));
+function fillRates(){ $("#rTax").value=COSTO.tax; $("#rCom").value=COSTO.com; $("#rLb").value=COSTO.lb; $("#rCol").value=COSTO.col; }
+$("#pRatesBtn").addEventListener("click",()=>{ fillRates(); $("#pRates").hidden=!$("#pRates").hidden; });
+$("#rSave").addEventListener("click",async()=>{
+  const v={tax:num($("#rTax").value),com:num($("#rCom").value),lb:num($("#rLb").value),col:num($("#rCol").value)};
+  COSTO=Object.assign({},COSTO_DEF,v); try{ localStorage.setItem("dta_costo",JSON.stringify(COSTO)); }catch(_){}
+  try{ await db.doc("config/costos").set(Object.assign({},v,{actualizada:new Date().toISOString()})); toast("Porcentajes guardados"); }catch(x){ toast("Guardados solo en este aparato"); }
+  $("#pRates").hidden=true; costCalc(true); updPCalc();
+});
 let pPhotos=[];
 const MAXPH=3;
 function renderPh(){
@@ -944,6 +989,7 @@ function openProd(p){
   $("#pDesc").value = p && num(p.descuento) ? num(p.descuento) : ""; $("#pStock").value = p ? num(p.stock) : 1; $("#pVence").value = p? p.vence||"" : ""; $("#pNota").value = p? p.nota||"" : "";
   pPhotos = p && Array.isArray(p.fotos) ? p.fotos.slice(0,MAXPH) : []; renderPh();
   $("#pPub").checked = p ? p.publicar!==false : true;
+  $("#pBase").value=""; $("#pPeso").value=""; $("#pCostCalc").innerHTML=""; $("#pRates").hidden=true;
   $("#pBuy").checked=false; $("#pBuyWrap").hidden=!!p;
   $("#pDelBtn").hidden=!p; $("#pOutBtn").hidden=!(p&&num(p.stock)>0); $("#pSell").hidden=!(p&&num(p.stock)>0);
   $("#pOut").hidden=true; $("#pDelConfirm").hidden=true; $("#pErr").hidden=true;
@@ -1368,6 +1414,7 @@ function start(){
   $("#addProd").hidden=!canEdit; $("#rateEdit").hidden=!canEdit; $("#roNote").hidden=canEdit;
   $("#addBtn").textContent = canEdit ? "＋ Nuevo movimiento" : "＋ Registrar venta";
   $("#gate").hidden=true;
+  unsubs.push(onSnapshot(doc(fs,"config","costos"), s=>{ if(s.exists()){ const d=s.data(); COSTO=Object.assign({},COSTO_DEF,{tax:num(d.tax),com:num(d.com),lb:num(d.lb),col:num(d.col)}); try{ localStorage.setItem("dta_costo",JSON.stringify(COSTO)); }catch(_){} } }, ()=>{}));
   unsubs.push(onSnapshot(doc(fs,"config","moneda"), s=>{ const t=s.exists() && Number(s.data().tasa); if(t>1){ tasa=t; render(); } }, ()=>{}));
   unsubs.push(onSnapshot(query(collection(fs,"productos"),limit(2000)), s=>{
     prods = s.docs.map(d=>Object.assign({id:d.id}, d.data()));
