@@ -170,6 +170,8 @@ tr.rowbtn:hover td{background:var(--petal)}
 .calctt{font-weight:500;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .calctt .link{font-size:12px}
 #pCostCalc .row{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:2px 0}
+#pCostCalc .sug{margin-top:10px;padding-top:8px;border-top:1px dashed rgba(0,0,0,.2)}
+#pCostCalc .sug .btn{margin-top:8px;width:100%}
 #pCostCalc .row.tot{font-weight:600;border-top:1px solid rgba(0,0,0,.12);margin-top:4px;padding-top:6px}
 .phbox{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .phbox .ph{position:relative;width:84px;height:84px;border-radius:12px;overflow:hidden;border:1px solid var(--line,#e6d6cf);background:#f6eeea}
@@ -492,6 +494,10 @@ body.vend .fin{display:none!important}
             <div class="field"><label for="rLb">Transporte (US$ por lb)</label><input id="rLb" type="number" inputmode="decimal" min="0" step="0.05"></div>
             <div class="field"><label for="rCol">Colectivo (% de venta)</label><input id="rCol" type="number" inputmode="decimal" min="0" step="0.1"></div>
           </div>
+          <div class="two">
+            <div class="field"><label for="rMg">Ganancia deseada (% del precio)</label><input id="rMg" type="number" inputmode="decimal" min="0" max="90" step="1"></div>
+            <div></div>
+          </div>
           <button type="button" class="btn ghost small" id="rSave">Guardar porcentajes</button>
         </div>
         <div class="pcalc" id="pCostCalc"></div>
@@ -561,7 +567,7 @@ const CATS = {
   gasto:{dtalles:GASTOS, makeup:GASTOS},
   retiro:{dtalles:["Retiro personal"], makeup:["Retiro personal"]}
 };
-const COSTO_DEF = {tax:7, com:20, lb:2.5, col:10};
+const COSTO_DEF = {tax:7, com:20, lb:2.5, col:10, mg:40};
 let COSTO = Object.assign({}, COSTO_DEF);
 try{ const j=JSON.parse(localStorage.getItem("dta_costo")||"null"); if(j) COSTO=Object.assign({},COSTO_DEF,j); }catch(_){}
 const COMISION_PCT = {dtalles:0.10, makeup:0};   // comisión de venta por defecto (tu Excel usa 10% en D'talles)
@@ -927,20 +933,36 @@ function updPCalc(){
     (pform.biz==="dtalles"&&pr>0?`<div class="row sub"><span>Colectivo ${COSTO.col}%</span><span>${esc(moneyIn(pr*COSTO.col/100,c))} → te quedan ${esc(moneyIn(g-pr*COSTO.col/100,c))}</span></div>`:"")+
     (st>1&&co>0?`<div class="row sub"><span>Invertido en ${st} unidades</span><span>${esc(moneyIn(co*st,c))}</span></div>`:"");
 }
+function sugPrice(tot,c){
+  const col=pform.biz==="dtalles"?COSTO.col:0, mg=COSTO.mg, den=1-col/100-mg/100;
+  if(!(den>0.05)) return null;
+  const raw=tot/den;
+  const p = c==="USD" ? Math.ceil(raw) : Math.ceil(raw*tasa/5)*5;
+  const costo = c==="USD" ? tot : tot*tasa;
+  return {p,costo,col,mg,colv:p*col/100,gan:p-costo-p*col/100};
+}
+function sugHTML(tot,c){
+  const s=sugPrice(tot,c); if(!s) return "";
+  const m=n=>moneyIn(n,c);
+  const colRow = pform.biz==="dtalles" ? `<div class="row"><span>Colectivo ${s.col}% de la venta</span><span>${esc(m(s.colv))}</span></div>` : `<div class="row"><span>Colectivo</span><span>No aplica (Makeup es en línea)</span></div>`;
+  return `<div class="sug">${colRow}<div class="row"><span>Tu ganancia</span><span>${esc(m(s.gan))} · ${Math.round(s.gan/s.p*100)}%</span></div><div class="row tot"><span>Precio de venta sugerido</span><span>${esc(m(s.p))}</span></div><button type="button" class="btn small" id="useSug">Usar este precio</button></div>`;
+}
+document.addEventListener("click",e=>{ if(e.target&&e.target.id==="useSug"){ const c=$("#pMon").value,tot=sugTot(); const s=sugPrice(tot,c); if(s){ $("#pPrecio").value=s.p; updPCalc(); toast("Precio de venta puesto"); } } });
+function sugTot(){ const base=num($("#pBase").value), lb=num($("#pPeso").value); return base+base*COSTO.tax/100+base*COSTO.com/100+lb*COSTO.lb; }
 function costCalc(auto){
   const base=num($("#pBase").value), lb=num($("#pPeso").value), c=$("#pMon").value, box=$("#pCostCalc");
   if(!(base>0)){ box.innerHTML=""; return; }
   const tax=base*COSTO.tax/100, com=base*COSTO.com/100, tr=lb*COSTO.lb, tot=base+tax+com+tr;
   const f=n=>moneyIn(n,"USD");
-  box.innerHTML=`<div class="row"><span>Producto</span><span>${esc(f(base))}</span></div><div class="row"><span>Taxes ${COSTO.tax}%</span><span>${esc(f(tax))}</span></div><div class="row"><span>Comisión de compra ${COSTO.com}%</span><span>${esc(f(com))}</span></div><div class="row"><span>Transporte ${lb||0} lb × ${esc(f(COSTO.lb))}</span><span>${esc(f(tr))}</span></div><div class="row tot"><span>Costo total</span><span>${esc(f(tot))}${c==="NIO"?" = "+esc(moneyIn(tot*tasa,"NIO")):""}</span></div>`;
+  box.innerHTML=`<div class="row"><span>Producto</span><span>${esc(f(base))}</span></div><div class="row"><span>Taxes ${COSTO.tax}%</span><span>${esc(f(tax))}</span></div><div class="row"><span>Comisión de compra ${COSTO.com}%</span><span>${esc(f(com))}</span></div><div class="row"><span>Transporte ${lb||0} lb × ${esc(f(COSTO.lb))}</span><span>${esc(f(tr))}</span></div><div class="row tot"><span>Costo total</span><span>${esc(f(tot))}${c==="NIO"?" = "+esc(moneyIn(tot*tasa,"NIO")):""}</span></div>`+sugHTML(tot,c);
   if(auto){ $("#pCosto").value = r2(c==="USD" ? tot : tot*tasa); updPCalc(); }
 }
 ["#pBase","#pPeso"].forEach(x=>$(x).addEventListener("input",()=>costCalc(true)));
 $("#pMon").addEventListener("change",()=>costCalc(true));
-function fillRates(){ $("#rTax").value=COSTO.tax; $("#rCom").value=COSTO.com; $("#rLb").value=COSTO.lb; $("#rCol").value=COSTO.col; }
+function fillRates(){ $("#rTax").value=COSTO.tax; $("#rCom").value=COSTO.com; $("#rLb").value=COSTO.lb; $("#rCol").value=COSTO.col; $("#rMg").value=COSTO.mg; }
 $("#pRatesBtn").addEventListener("click",()=>{ fillRates(); $("#pRates").hidden=!$("#pRates").hidden; });
 $("#rSave").addEventListener("click",async()=>{
-  const v={tax:num($("#rTax").value),com:num($("#rCom").value),lb:num($("#rLb").value),col:num($("#rCol").value)};
+  const v={tax:num($("#rTax").value),com:num($("#rCom").value),lb:num($("#rLb").value),col:num($("#rCol").value),mg:Math.min(90,num($("#rMg").value))};
   COSTO=Object.assign({},COSTO_DEF,v); try{ localStorage.setItem("dta_costo",JSON.stringify(COSTO)); }catch(_){}
   try{ await db.doc("config/costos").set(Object.assign({},v,{actualizada:new Date().toISOString()})); toast("Porcentajes guardados"); }catch(x){ toast("Guardados solo en este aparato"); }
   $("#pRates").hidden=true; costCalc(true); updPCalc();
@@ -1300,7 +1322,7 @@ $("#reactBtn").addEventListener("click",async()=>{ if(!editing||!db) return; con
 $("#delYes").addEventListener("click",async()=>{ if(!editing) return; const r=allMovs.find(x=>x.id===editing)||{};
   try{ await db.collection("movs").doc(editing).delete(); if(r.codigo && r.estado!=="cancelada" && (r.tipo==="venta"||/Canje|Regalo/.test(r.categoria||""))) await adjStock(r.codigo,+1); toast("Movimiento borrado"); closeAll(); }
   catch(x){ toast("No se pudo borrar. Intentá otra vez."); } });
-$("#pBiz").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; pform.biz=b.dataset.v; if(!pEditing) $("#pCod").value=nextCode(pform.biz); syncPForm(); });
+$("#pBiz").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; pform.biz=b.dataset.v; if(!pEditing) $("#pCod").value=nextCode(pform.biz); syncPForm(); costCalc(false); });
 ["#pCosto","#pPrecio","#pStock"].forEach(s=>$(s).addEventListener("input",updPCalc)); $("#pMon").addEventListener("change",updPCalc);
 $("#pForm").addEventListener("submit",saveProd);
 $("#pSell").addEventListener("click",()=>{ const p=prods.find(x=>x.id===pEditing); closeAll(); if(p) openForm(null,{negocio:p.negocio,codigo:p.id}); });
@@ -1414,7 +1436,7 @@ function start(){
   $("#addProd").hidden=!canEdit; $("#rateEdit").hidden=!canEdit; $("#roNote").hidden=canEdit;
   $("#addBtn").textContent = canEdit ? "＋ Nuevo movimiento" : "＋ Registrar venta";
   $("#gate").hidden=true;
-  unsubs.push(onSnapshot(doc(fs,"config","costos"), s=>{ if(s.exists()){ const d=s.data(); COSTO=Object.assign({},COSTO_DEF,{tax:num(d.tax),com:num(d.com),lb:num(d.lb),col:num(d.col)}); try{ localStorage.setItem("dta_costo",JSON.stringify(COSTO)); }catch(_){} } }, ()=>{}));
+  unsubs.push(onSnapshot(doc(fs,"config","costos"), s=>{ if(s.exists()){ const d=s.data(); COSTO=Object.assign({},COSTO_DEF,{tax:num(d.tax),com:num(d.com),lb:num(d.lb),col:num(d.col),mg:d.mg==null?COSTO_DEF.mg:num(d.mg)}); try{ localStorage.setItem("dta_costo",JSON.stringify(COSTO)); }catch(_){} } }, ()=>{}));
   unsubs.push(onSnapshot(doc(fs,"config","moneda"), s=>{ const t=s.exists() && Number(s.data().tasa); if(t>1){ tasa=t; render(); } }, ()=>{}));
   unsubs.push(onSnapshot(query(collection(fs,"productos"),limit(2000)), s=>{
     prods = s.docs.map(d=>Object.assign({id:d.id}, d.data()));
