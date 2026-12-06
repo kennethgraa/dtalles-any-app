@@ -92,6 +92,14 @@ header::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;ba
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 
 .split{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.caja{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.caja .biz .big{font:600 26px/1.15 var(--f-serif)}
+.caja .biz .row.sub{font-size:12.5px;color:var(--muted)}
+.caja .cform{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-end;margin-top:6px}
+.caja .cform input,.caja .cform select{width:auto;min-width:0}
+.caja .cform .field{gap:2px}
+td .nota{font-style:italic;white-space:normal}
+@media (max-width:640px){.caja{grid-template-columns:1fr}}
 .biz{border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;min-width:0}
 .biz.dt{background:var(--cuero-bg)}
 .biz.mk{background:var(--blush)}
@@ -294,6 +302,11 @@ body.vend .fin{display:none!important}
     <div class="kpi"><span class="label">Ventas</span><span class="v num" id="kSales">C$ 0.00</span><span class="s" id="kSalesS">0 ventas</span></div>
     <div class="kpi"><span class="label">Costos y gastos</span><span class="v num" id="kCost">C$ 0.00</span><span class="s" id="kCostS">—</span></div>
     <div class="kpi"><span class="label">Por cobrar</span><span class="v num" id="kDebt">C$ 0.00</span><span class="s" id="kDebtS">Ventas pendientes de pago</span></div>
+  </section>
+
+  <section class="panel fin" aria-label="Fondo de caja">
+    <div class="panel-head"><h3>Fondo de caja</h3><span class="sub">Dinero que debería haber hoy, desde el último corte (todas las fechas)</span></div>
+    <div class="caja" id="caja"></div>
   </section>
 
   <div class="grid fin">
@@ -582,7 +595,7 @@ const TIPO_HINT = {
 };
 const isIn = t => t==="venta"||t==="otro";
 
-let rows = [], allMovs = [], prods = [];
+let rows = [], allMovs = [], prods = [], CAJA = {};
 let db = null, canEdit = false, downloads = null, isVend = false;
 let biz = "all", range = "month";
 const now = new Date();
@@ -633,6 +646,61 @@ function sums(list){
   return s;
 }
 
+
+/* ---------- fondo de caja ---------- */
+const NO_CAJA = /Canje|Regalo/i;   // gastos que no son dinero (producto regalado o canjeado)
+function cajaCalc(k){
+  const c = CAJA[k] || null;
+  const desde = c && c.fecha ? c.fecha : "";
+  const s={base:c?num(c.monto):0, ventas:0, otros:0, compras:0, gastos:0, retiros:0, comis:0, efe:0, banco:0};
+  for(const r of rows){
+    if(r.negocio!==k || (desde && !((r.fecha||"")>desde))) continue;
+    const a=num(r.monto), banco=/Transferencia|Tarjeta/i.test(r.metodo||"");
+    let d=0;
+    if(r.tipo==="venta"){ if(r.estado==="pendiente") continue; s.ventas+=a; s.comis+=num(r.comision); d=a-num(r.comision); }
+    else if(r.tipo==="otro"){ s.otros+=a; d=a; }
+    else if(r.tipo==="compra"){ s.compras+=a; d=-a; }
+    else if(r.tipo==="gasto"){ if(NO_CAJA.test(r.categoria||"")) continue; s.gastos+=a; d=-a; }
+    else if(r.tipo==="retiro"){ s.retiros+=a; d=-a; }
+    if(banco) s.banco+=d; else s.efe+=d;
+  }
+  s.efe+=s.base; s.total=s.efe+s.banco; s.desde=desde;
+  return s;
+}
+function renderCaja(){
+  const out=[];
+  for(const k of ["dtalles","makeup"]){
+    if(biz!=="all" && biz!==k) continue;
+    const s=cajaCalc(k);
+    const line=(l,v,sign)=> v?`<div class="row sub"><span>${l}</span><span class="num">${sign}${esc(money(v))}</span></div>`:"";
+    out.push(`<div class="biz ${k==="dtalles"?"dt":"mk"}"><span class="n">${BIZ[k]}</span>
+      <span class="big num" style="color:${s.total<0?"var(--bad)":"inherit"}">${esc(money(s.total))}</span>
+      <div class="row"><span>En efectivo</span><b class="num">${esc(money(s.efe))}</b></div>
+      ${s.banco?`<div class="row"><span>En transferencias / tarjeta</span><b class="num">${esc(money(s.banco))}</b></div>`:""}
+      <div class="row tot sub"><span>${s.desde?"Corte del "+esc(fmtDate(s.desde))+" (contado)":"Sin corte: se suma todo el historial"}</span><span class="num">${s.desde?esc(money(s.base)):""}</span></div>
+      ${line("Ventas cobradas",s.ventas,"+ ")}${line("Otros ingresos",s.otros,"+ ")}${line("Compras de mercadería",s.compras,"− ")}${line("Gastos",s.gastos,"− ")}${line("Comisiones",s.comis,"− ")}${line("Retiros",s.retiros,"− ")}
+      ${canEdit?`<button class="btn small ghost" type="button" data-corte="${k}" style="align-self:flex-start;margin-top:6px">Hacer corte de caja</button>
+      <form class="cform" data-cform="${k}" hidden>
+        <div class="field"><label>Contado al cierre del día</label><input type="date" name="f" value="${today()}" required></div>
+        <div class="field"><label>Monto contado</label><span style="display:flex;gap:4px"><input type="number" name="m" min="0" step="0.01" inputmode="decimal" placeholder="0.00" required style="width:110px"><select name="c"><option value="NIO">C$</option><option value="USD"${cur==="USD"?" selected":""}>US$</option></select></span></div>
+        <button class="btn small" type="submit">Guardar</button><button class="btn small ghost" type="button" data-cx="${k}">Cancelar</button>
+      </form>`:""}</div>`);
+  }
+  $("#caja").style.gridTemplateColumns = out.length>1 ? "" : "1fr";
+  $("#caja").innerHTML=out.join("");
+}
+document.addEventListener("click", e=>{
+  const b=e.target.closest("[data-corte]"); if(b){ const f=document.querySelector(`[data-cform="${b.dataset.corte}"]`); f.hidden=false; b.hidden=true; f.querySelector("[name=m]").focus(); return; }
+  const x=e.target.closest("[data-cx]"); if(x){ renderCaja(); }
+});
+document.addEventListener("submit", async e=>{
+  const f=e.target.closest("[data-cform]"); if(!f) return; e.preventDefault();
+  const k=f.dataset.cform, fecha=f.f.value, m=parseFloat(f.m.value);
+  if(!fecha || !(m>=0)) { toast("Poné la fecha y el monto contado."); return; }
+  const data=Object.assign({}, CAJA); data[k]={fecha, monto:r2(toNIO(m,f.c.value)), por: ME?(ME.nombre||ME.email):"", creado:new Date().toISOString()};
+  try{ await db.doc("config/caja").set(data); toast("Corte de caja guardado"); }catch(x){ toast("No se pudo guardar el corte. Intentá otra vez."); }
+});
+
 /* ---------- render ---------- */
 function render(){
   $("#rateTxt").textContent = "1 US$ = C$ "+tasa.toLocaleString("es-NI",{minimumFractionDigits:2,maximumFractionDigits:4});
@@ -655,7 +723,7 @@ function render(){
   $("#kDebt").textContent=money(pendTotal);
   $("#kDebtS").textContent = allPend.length ? allPend.length+(allPend.length===1?" venta sin cobrar":" ventas sin cobrar")+" (todas las fechas)" : "Nadie te debe";
 
-  renderChart(scope); renderSplit(period); renderCats(period); renderTable(allMovs.filter(inBiz).filter(inPeriod)); renderDebts(allPend); renderInv();
+  renderChart(scope); renderSplit(period); renderCats(period); renderTable(allMovs.filter(inBiz).filter(inPeriod)); renderDebts(allPend); renderInv(); renderCaja();
 }
 
 function renderChart(scope){
@@ -740,7 +808,7 @@ function renderTable(period){
     const anul=r.estado==="cancelada";
     return `<tr class="rowbtn${anul?" cancelada":""}" data-id="${esc(r.id)}" tabindex="0">
       <td class="num" style="white-space:nowrap">${esc(fmtDate(r.fecha))}</td>
-      <td><div class="desc">${esc(r.descripcion||r.categoria||TIPO[r.tipo])}</div><div class="sub">${esc([r.codigo, r.categoria, who, r.tipo==="venta"?r.canal:"", r.por?"por "+r.por:""].filter(Boolean).join(" · "))}</div></td>
+      <td><div class="desc">${esc(r.descripcion||r.categoria||TIPO[r.tipo])}</div><div class="sub">${esc([r.codigo, r.categoria, who, r.tipo==="venta"?r.canal:"", r.por?"por "+r.por:""].filter(Boolean).join(" · "))}</div>${r.nota?`<div class="sub nota">Nota: ${esc(r.nota)}</div>`:""}</td>
       <td><span class="chip ${r.negocio==="makeup"?"mk":"dt"}">${esc(BIZ[r.negocio]||"")}</span></td>
       <td>${esc(TIPO[r.tipo]||"")}</td>
       <td>${anul?'<span class="chip anul">Cancelada</span>':r.estado==="pendiente"&&r.tipo==="venta"?'<span class="chip pend">Pendiente</span>':esc(r.metodo||"")}</td>
@@ -1441,6 +1509,7 @@ function start(){
   $("#addBtn").textContent = canEdit ? "＋ Nuevo movimiento" : "＋ Registrar venta";
   $("#gate").hidden=true;
   unsubs.push(onSnapshot(doc(fs,"config","costos"), s=>{ if(s.exists()){ const d=s.data(); COSTO=Object.assign({},COSTO_DEF,{tax:num(d.tax),com:num(d.com),lb:num(d.lb),col:num(d.col),mgd:d.mgd==null?COSTO_DEF.mgd:num(d.mgd),mgm:d.mgm==null?COSTO_DEF.mgm:num(d.mgm)}); try{ localStorage.setItem("dta_costo",JSON.stringify(COSTO)); }catch(_){} } }, ()=>{}));
+  unsubs.push(onSnapshot(doc(fs,"config","caja"), s=>{ CAJA = s.exists()? (s.data()||{}) : {}; render(); }, ()=>{}));
   unsubs.push(onSnapshot(doc(fs,"config","moneda"), s=>{ const t=s.exists() && Number(s.data().tasa); if(t>1){ tasa=t; render(); } }, ()=>{}));
   unsubs.push(onSnapshot(query(collection(fs,"productos"),limit(2000)), s=>{
     prods = s.docs.map(d=>Object.assign({id:d.id}, d.data()));
