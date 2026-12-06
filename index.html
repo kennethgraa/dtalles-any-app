@@ -178,6 +178,8 @@ tr.rowbtn:hover td{background:var(--petal)}
 .phbox .ph img{width:100%;height:100%;object-fit:cover;display:block}
 .phbox .ph button{position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:16px;line-height:1;cursor:pointer}
 .phbox .ph span{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);color:#fff;font-size:10.5px;text-align:center;padding:2px 0}
+.phbox .ph button.mk{top:auto;right:0;left:0;bottom:0;width:auto;height:auto;border-radius:0;background:rgba(194,24,91,.85);font-size:10.5px;padding:3px 0;font-family:inherit}
+.phbox .ph button.mk:hover,.phbox .ph button.mk:focus-visible{background:#c2185b}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 20px);background:var(--ink);color:var(--petal);padding:10px 18px;border-radius:var(--r-pill);font-size:14px;z-index:30;max-width:calc(100% - 32px)}
 .ro{background:var(--blush);color:var(--berry);border-radius:12px;padding:10px 14px;font-size:14px}
 .rate{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted);flex-wrap:wrap}
@@ -477,7 +479,7 @@ body.vend .fin{display:none!important}
         <div><button type="button" class="btn ghost small" id="pAddPh">Agregar fotos</button></div>
       </div>
       <label class="check"><input type="checkbox" id="pPub" checked> <span>Publicar en la página (catálogo)</span></label>
-      <div class="field" style="margin-top:-6px"><p class="hint">Hasta 3 fotos; la primera es la principal. Si el producto es nuevo, aparece en la página con estas fotos, su precio y su descuento. Las fotos se achican solas.</p>
+      <div class="field" style="margin-top:-6px"><p class="hint">Hasta 3 fotos; la primera es la principal. Tocá “★ Principal” en otra foto para ponerla de primera. Si el producto es nuevo, aparece en la página con estas fotos, su precio y su descuento. Las fotos se achican solas.</p>
       </div>
       <div class="calcbox" id="pCostBox">
         <div class="calctt">Calculadora de costo <button type="button" class="link" id="pRatesBtn">Cambiar porcentajes</button></div>
@@ -970,7 +972,7 @@ $("#rSave").addEventListener("click",async()=>{
 let pPhotos=[];
 const MAXPH=3;
 function renderPh(){
-  $("#pPhotos").innerHTML=pPhotos.map((s,i)=>`<div class="ph"><img src="${s}" alt="Foto ${i+1}"><button type="button" data-rm="${i}" aria-label="Quitar foto ${i+1}">×</button>${i===0?"<span>Principal</span>":""}</div>`).join("");
+  $("#pPhotos").innerHTML=pPhotos.map((s,i)=>`<div class="ph"><img src="${s}" alt="Foto ${i+1}"><button type="button" data-rm="${i}" aria-label="Quitar foto ${i+1}">×</button>${i===0?"<span>Principal</span>":`<button type="button" class="mk" data-main="${i}" aria-label="Poner la foto ${i+1} como principal">★ Principal</button>`}</div>`).join("");
   const b=$("#pAddPh"); b.textContent=pPhotos.length?"Agregar otra foto":"Agregar fotos"; b.hidden=pPhotos.length>=MAXPH;
 }
 async function shrinkPhoto(file){
@@ -994,7 +996,9 @@ $("#pFile").addEventListener("change",async e=>{
   }
   renderPh();
 });
-$("#pPhotos").addEventListener("click",e=>{ const b=e.target.closest("[data-rm]"); if(!b) return; pPhotos.splice(+b.dataset.rm,1); renderPh(); });
+$("#pPhotos").addEventListener("click",e=>{
+  const m=e.target.closest("[data-main]"); if(m){ const i=+m.dataset.main; pPhotos.unshift(pPhotos.splice(i,1)[0]); renderPh(); return; }
+  const b=e.target.closest("[data-rm]"); if(!b) return; pPhotos.splice(+b.dataset.rm,1); renderPh(); });
 function openProd(p){
   if(!canEdit) return;
   pEditing = p ? p.id : null;
