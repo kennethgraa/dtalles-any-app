@@ -346,7 +346,7 @@ body.vend .fin{display:none!important}
     <section class="panel">
       <div class="panel-head"><h3>Clientas que deben</h3><span class="status num" id="debtCount"></span></div>
       <div class="debts" id="debts"></div>
-      <p class="hint">Aparece aquí toda venta guardada como “Pendiente”. Al cobrar, tocá “Cobrado” y pasa a la caja con la fecha de hoy.</p>
+      <p class="hint">Aparece aquí toda venta guardada como “Pendiente”. Al cobrar, tocá “Cobrado”: el dinero entra a la caja con la fecha de hoy y la venta se queda en su fecha original.</p>
     </section>
   </div>
 
@@ -446,6 +446,7 @@ body.vend .fin{display:none!important}
           <select id="fEstado"><option value="pagado">Pagado</option><option value="pendiente">Pendiente (me deben)</option></select>
         </div>
       </div>
+      <div class="field" id="cobroField" hidden><label for="fCobro">Fecha de cobro</label><input id="fCobro" type="date"><p class="hint">El día que te entró el dinero (por ejemplo, cuando el Colectivo te paga). La venta se queda en su fecha; la caja lo cuenta desde el cobro.</p></div>
       <div class="field"><label for="fNota">Nota</label><textarea id="fNota" rows="2" maxlength="300" placeholder="Opcional"></textarea></div>
       <p class="hint" id="formErr" role="alert" style="color:var(--bad)" hidden></p>
       <div id="cancelNote" class="cnote" hidden></div>
@@ -654,7 +655,8 @@ function cajaCalc(k){
   const desde = c && c.fecha ? c.fecha : "";
   const s={base:c?num(c.monto):0, ventas:0, otros:0, compras:0, gastos:0, retiros:0, comis:0, efe:0, banco:0};
   for(const r of rows){
-    if(r.negocio!==k || (desde && !((r.fecha||"")>desde))) continue;
+    const fc = (r.tipo==="venta" && r.fechaCobro) ? r.fechaCobro : (r.fecha||"");
+    if(r.negocio!==k || (desde && !(fc>desde))) continue;
     const a=num(r.monto), banco=/Transferencia|Tarjeta/i.test(r.metodo||"");
     let d=0;
     if(r.tipo==="venta"){ if(r.estado==="pendiente") continue; s.ventas+=a; s.comis+=num(r.comision); d=a-num(r.comision); }
@@ -808,7 +810,7 @@ function renderTable(period){
     const anul=r.estado==="cancelada";
     return `<tr class="rowbtn${anul?" cancelada":""}" data-id="${esc(r.id)}" tabindex="0">
       <td class="num" style="white-space:nowrap">${esc(fmtDate(r.fecha))}</td>
-      <td><div class="desc">${esc(r.descripcion||r.categoria||TIPO[r.tipo])}</div><div class="sub">${esc([r.codigo, r.categoria, who, r.tipo==="venta"?r.canal:"", r.por?"por "+r.por:""].filter(Boolean).join(" · "))}</div>${r.nota?`<div class="sub nota">Nota: ${esc(r.nota)}</div>`:""}</td>
+      <td><div class="desc">${esc(r.descripcion||r.categoria||TIPO[r.tipo])}</div><div class="sub">${esc([r.codigo, r.categoria, who, r.tipo==="venta"?r.canal:"", r.por?"por "+r.por:""].filter(Boolean).join(" · "))}</div>${r.tipo==="venta"&&r.fechaCobro&&r.estado==="pagado"?`<div class="sub">Cobrado el ${esc(fmtDate(r.fechaCobro))}</div>`:""}${r.nota?`<div class="sub nota">Nota: ${esc(r.nota)}</div>`:""}</td>
       <td><span class="chip ${r.negocio==="makeup"?"mk":"dt"}">${esc(BIZ[r.negocio]||"")}</span></td>
       <td>${esc(TIPO[r.tipo]||"")}</td>
       <td>${anul?'<span class="chip anul">Cancelada</span>':r.estado==="pendiente"&&r.tipo==="venta"?'<span class="chip pend">Pendiente</span>':esc(r.metodo||"")}</td>
@@ -886,6 +888,7 @@ function syncForm(keepCat){
   $("#canalField").hidden=!venta; $("#clienteField").hidden=!venta; $("#estadoField").hidden=!venta;
   $("#prodField").hidden=!venta; $("#costRow").hidden=!venta; $("#saleCalc").hidden=!venta;
   $("#provField").hidden=form.tipo!=="compra";
+  $("#cobroField").hidden=!(venta && $("#fEstado").value==="pagado") || isVend;
   $("#tipoHint").textContent=TIPO_HINT[form.tipo];
   document.querySelectorAll("#fTipo button").forEach(b=>b.hidden = isVend && b.dataset.v!=="venta");
   if(isVend){ $("#costRow").hidden=true; $("#saleCalc").hidden=true; }
@@ -932,6 +935,7 @@ function openForm(r, preset){
   $("#fCanal").value = r&&r.canal ? r.canal : "Instagram";
   $("#fMetodo").value = r&&r.metodo ? r.metodo : "Efectivo";
   $("#fEstado").value = r&&r.estado ? r.estado : "pagado";
+  $("#fCobro").value = r&&r.fechaCobro ? r.fechaCobro : "";
   $("#fNota").value = r? (r.nota||"") : "";
   syncForm(r? r.categoria : null);
   fillProdSelect(r? r.codigo||"" : "");
@@ -966,7 +970,9 @@ async function save(e){
     costo: venta? r2(toNIO(num($("#fCosto").value),mon)) : 0, comision: venta? r2(toNIO(num($("#fComi").value),mon)) : 0,
     codigo, metodo:$("#fMetodo").value, nota:$("#fNota").value.trim(),
     cliente: venta? $("#fCliente").value.trim() : "", canal: venta? $("#fCanal").value : "",
-    estado: venta? $("#fEstado").value : "pagado", proveedor: form.tipo==="compra"? $("#fProv").value.trim() : "" };
+    estado: venta? $("#fEstado").value : "pagado",
+    fechaCobro: venta && $("#fEstado").value==="pagado" && $("#fCobro").value && $("#fCobro").value!==fecha ? $("#fCobro").value : "",
+    proveedor: form.tipo==="compra"? $("#fProv").value.trim() : "" };
   doc.por = ME ? (ME.nombre||ME.email) : "";
   const btn=$("#saveBtn"); btn.disabled=true;
   try{
@@ -1273,10 +1279,10 @@ function sheetVentas(wb, period){
     {h:"Fecha",k:"fecha",w:12,t:"date"},{h:"Quincena",k:"q",w:9},{h:"Mes",k:"mes",w:11},{h:"Negocio",k:"neg",w:14},{h:"Código",k:"codigo",w:9},
     {h:"Producto",k:"descripcion",w:40},{h:"Tipo",k:"categoria",w:14},{h:"Clienta",k:"cliente",w:16},{h:"Canal",k:"canal",w:14},
     {h:"Precio de venta",k:"monto",w:14,t:"money"},{h:"Costo de compra",k:"costo",w:14,t:"money"},{h:"Comisión de venta",k:"comision",w:13,t:"money"},
-    {h:"Ganancia",k:"gan",w:13,t:"money",style:ganStyle},{h:"Margen",k:"mg",w:9,t:"pct"},{h:"Forma de pago",k:"metodo",w:14},{h:"Estado",k:"est",w:12,style:estadoStyle},
+    {h:"Ganancia",k:"gan",w:13,t:"money",style:ganStyle},{h:"Margen",k:"mg",w:9,t:"pct"},{h:"Forma de pago",k:"metodo",w:14},{h:"Estado",k:"est",w:12,style:estadoStyle},{h:"Fecha de cobro",k:"fcob",w:12,t:"date"},
     {h:"Registró",k:"por",w:12},{h:"Nota",k:"nota",w:40}
   ], v.map(r=>{ const d=+(r.fecha||"").slice(8,10), m=+(r.fecha||"").slice(5,7), g=num(r.monto)-num(r.costo)-num(r.comision);
-    return Object.assign({},r,{q:d<=15?"1era":"2da", mes:m?MESES[m-1]:"", neg:BIZ[r.negocio], gan:g, mg:num(r.monto)?g/num(r.monto):null, est:r.estado==="pendiente"?"Pendiente":"Pagado"}); }),{totals:true});
+    return Object.assign({},r,{q:d<=15?"1era":"2da", mes:m?MESES[m-1]:"", neg:BIZ[r.negocio], gan:g, mg:num(r.monto)?g/num(r.monto):null, est:r.estado==="pendiente"?"Pendiente":"Pagado", fcob:r.estado==="pendiente"?"":(r.fechaCobro||r.fecha)}); }),{totals:true});
 }
 
 function sheetGastos(wb, period){
@@ -1359,9 +1365,10 @@ $("#invArea").addEventListener("click",e=>{
 $("#invArea").addEventListener("keydown",e=>{ if(e.key!=="Enter"||e.target.closest("button")) return; const tr=e.target.closest("tr[data-pid]"); if(tr) openProd(prods.find(p=>p.id===tr.dataset.pid)); });
 $("#debts").addEventListener("click",async e=>{ const b=e.target.closest("[data-paid]"); if(!b||!db) return; b.disabled=true;
   const r=rows.find(x=>x.id===b.dataset.paid)||{};
-  try{ await db.collection("movs").doc(b.dataset.paid).update({estado:"pagado", fecha:today(), nota:((r.nota||"")+" (cobrado el "+fmtDate(today())+")").trim()}); toast("Marcado como cobrado"); }
+  try{ await db.collection("movs").doc(b.dataset.paid).update(r.fecha===today() ? {estado:"pagado", fechaCobro:""} : {estado:"pagado", fechaCobro:today()}); toast("Marcado como cobrado"); }
   catch(x){ b.disabled=false; toast("No se pudo actualizar. Intentá otra vez."); } });
 $("#fBiz").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; form.biz=b.dataset.v; comiTouched=false; syncForm(); fillProdSelect(""); });
+$("#fEstado").addEventListener("change",()=>{ $("#cobroField").hidden=!(form.tipo==="venta" && $("#fEstado").value==="pagado") || isVend; if($("#fEstado").value==="pagado" && !$("#fCobro").value && editing){ $("#fCobro").value=today(); } });
 $("#fTipo").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; form.tipo=b.dataset.v; syncForm(); });
 $("#fProd").addEventListener("change",onProdPick);
 $("#fMonto").addEventListener("input",updConv); $("#fCosto").addEventListener("input",updConv);
