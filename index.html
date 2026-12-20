@@ -731,7 +731,6 @@ function calModal(){
           estado:f.est.value, fechaCobro:"", proveedor:"", calendario:cal.id, precioLista:r2(num(p.precio)), por, creado:now});
         await adjStock(p.id,-1);
       }
-      if(num(cal.stock)>0) await adjStock(cal.id,-1);
       toast("Venta de calendario registrada · "+r.out.length+" artículos"); ov.remove();
     }catch(x){ er.textContent="No se pudo guardar completo. Revisá los movimientos recientes antes de repetirlo."; er.hidden=false; btn.disabled=false; }
   });
