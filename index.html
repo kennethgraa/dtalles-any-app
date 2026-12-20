@@ -366,6 +366,7 @@ body.vend .fin{display:none!important}
       <h3>Inventario</h3>
       <span style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn ghost small" type="button" id="csvInv" hidden>Descargar inventario (Excel)</button>
+        <button class="btn small ghost" type="button" id="calBtn" hidden>🎁 Venta de calendario</button>
         <button class="btn small" type="button" id="addProd">＋ Producto</button>
       </span>
     </div>
@@ -664,6 +665,78 @@ function sums(list){
   return s;
 }
 
+
+/* ---------- venta de calendario de adviento ----------
+   Un calendario se vende como varias ventas (una por producto, con descuento proporcional para que
+   el total sea el precio del calendario). Cada producto baja de su propio stock con su propio costo. */
+const isCal = p => p.negocio==="makeup" && /calendario/i.test(p.nombre||"") && !/caja/i.test(p.nombre||"");
+const isCaja = p => p.negocio==="makeup" && /caja/i.test(p.nombre||"") && /calendario/i.test(p.nombre||"");
+const precioUSD = p => p.precioUSD!=null ? num(p.precioUSD) : num(p.precio)/tasa;
+function calModal(){
+  const cals=prods.filter(isCal), caja=prods.find(isCaja);
+  if(!cals.length){ toast("No encuentro calendarios en el inventario de Makeup."); return; }
+  const items=prods.filter(p=>p.negocio==="makeup" && !isCal(p) && !isCaja(p) && num(p.stock)>0).sort((a,b)=>(a.codigo||"").localeCompare(b.codigo||"",undefined,{numeric:true}));
+  const ov=document.createElement("div");
+  ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:16px";
+  ov.innerHTML=`<form style="background:var(--paper,#fff);color:inherit;border-radius:14px;max-width:560px;width:100%;padding:18px;display:grid;gap:10px">
+    <h3 style="margin:0">Venta de calendario de adviento</h3>
+    <div class="field"><label>Calendario</label><select name="cal">${cals.map(c=>`<option value="${esc(c.id)}">${esc(c.codigo||c.id)} · ${esc(c.nombre)} · US$ ${precioUSD(c).toFixed(2)}</option>`).join("")}</select></div>
+    <div class="field"><label>Precio total cobrado (US$)</label><input name="tot" type="number" step="0.01" min="0.01" inputmode="decimal"></div>
+    <div class="field"><label>Productos que lleva</label><input name="q" type="search" placeholder="Buscar por código o nombre…">
+      <div name="list" style="max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px;margin-top:6px"></div></div>
+    <div class="sub" name="sum"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div class="field"><label>Fecha</label><input name="f" type="date" value="${today()}"></div>
+      <div class="field"><label>Cliente/a</label><input name="cli" type="text" maxlength="80"></div>
+      <div class="field"><label>Canal</label><select name="canal">${["Instagram","WhatsApp","TikTok","TikTok Live","Colectivo Showroom","Facebook","En persona","Otro"].map(c=>`<option>${c}</option>`).join("")}</select></div>
+      <div class="field"><label>Pago</label><select name="met">${["Efectivo","Transferencia","Tarjeta","Contra entrega","Otro"].map(c=>`<option>${c}</option>`).join("")}</select></div>
+      <div class="field"><label>Estado</label><select name="est"><option value="pagado">Pagado</option><option value="pendiente">Pendiente (me deben)</option></select></div>
+    </div>
+    <p class="hint" style="margin:0">${caja?"La caja ("+esc(caja.codigo||caja.id)+") se descuenta sola.":"Todavía no hay caja de calendario en el inventario; no se descuenta."}</p>
+    <p class="hint" name="err" style="color:#a33;margin:0" hidden></p>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn ghost" name="x">Cancelar</button><button type="submit" class="btn" name="ok">Registrar venta</button></div></form>`;
+  document.body.appendChild(ov);
+  const f=ov.querySelector("form"), sel=new Set(), q=n=>f.querySelector('[name="'+n+'"]');
+  const totDef=()=>{ const c=prods.find(x=>x.id===f.cal.value); f.tot.value=c?precioUSD(c).toFixed(2):""; };
+  totDef(); f.cal.addEventListener("change",()=>{ totDef(); upd(); });
+  function lines(){ const L=items.filter(p=>sel.has(p.id)); if(caja && num(caja.stock)>0) L.push(caja); return L; }
+  function split(){
+    const L=lines(), tot=parseFloat(f.tot.value)||0, sum=L.reduce((a,p)=>a+precioUSD(p),0);
+    if(!L.length||!(sum>0)||!(tot>0)) return {L:[],tot,sum,out:[]};
+    const k=tot/sum; let acc=0; const out=L.map((p,i)=>{ let m = i===L.length-1 ? r2(tot-acc) : r2(precioUSD(p)*k); acc+=m; return {p,m}; });
+    return {L,tot,sum,out,k};
+  }
+  function drawList(){
+    const s=f.q.value.trim().toLowerCase();
+    q("list").innerHTML=items.filter(p=>!s||[p.codigo,p.nombre,p.marca,p.tono].join(" ").toLowerCase().includes(s)).map(p=>`<label style="display:flex;gap:8px;align-items:center;padding:3px 2px;font-size:13px"><input type="checkbox" data-id="${esc(p.id)}"${sel.has(p.id)?" checked":""}><span style="flex:1">${esc(p.codigo)} · ${esc(p.nombre)}${p.tono?" · "+esc(p.tono):""}</span><span class="num">US$ ${precioUSD(p).toFixed(2)}</span></label>`).join("")||'<span class="sub">Sin resultados</span>';
+  }
+  function upd(){ const r=split(); q("sum").textContent = r.out.length? (r.L.length+" artículos"+(caja?" (incluye la caja)":"")+" · suman US$ "+r.sum.toFixed(2)+" a precio de lista · se cobra US$ "+r.tot.toFixed(2)+" ("+(r.k<1?"descuento de "+Math.round((1-r.k)*100)+"%":"sin descuento")+")") : "Elegí los productos del calendario."; }
+  f.q.addEventListener("input",drawList);
+  q("list").addEventListener("change",e=>{ const c=e.target.closest("input[data-id]"); if(!c) return; c.checked?sel.add(c.dataset.id):sel.delete(c.dataset.id); upd(); });
+  f.tot.addEventListener("input",upd);
+  drawList(); upd();
+  q("x").addEventListener("click",()=>ov.remove());
+  f.addEventListener("submit",async e=>{
+    e.preventDefault(); const r=split(), er=q("err");
+    if(!sel.size){ er.textContent="Elegí al menos un producto."; er.hidden=false; return; }
+    if(!r.out.length){ er.textContent="Revisá el precio total."; er.hidden=false; return; }
+    const cal=prods.find(x=>x.id===f.cal.value); const btn=q("ok"); btn.disabled=true;
+    const pct = r.k<1 ? Math.round((1-r.k)*100) : 0;
+    try{
+      const batch=[]; const now=new Date().toISOString(); const por=ME?(ME.nombre||ME.email):"";
+      for(const {p,m} of r.out){
+        await db.collection("movs").add({fecha:f.f.value, negocio:"makeup", tipo:"venta", categoria:p.categoria||"Otros", descripcion:(p.nombre||"")+" · "+(cal.codigo||cal.id), codigo:p.id,
+          monto:r2(toNIO(m,"USD")), monedaOrig:"USD", montoOrig:m, tasaUsada:tasa, costo:r2(num(p.costo)), comision:0, metodo:f.met.value,
+          nota:"Calendario "+(cal.nombre||"")+" · total US$ "+r.tot.toFixed(2)+(pct?" · descuento "+pct+"% sobre precio de lista":""), cliente:f.cli.value.trim(), canal:f.canal.value,
+          estado:f.est.value, fechaCobro:"", proveedor:"", calendario:cal.id, precioLista:r2(num(p.precio)), por, creado:now});
+        await adjStock(p.id,-1);
+      }
+      if(num(cal.stock)>0) await adjStock(cal.id,-1);
+      toast("Venta de calendario registrada · "+r.out.length+" artículos"); ov.remove();
+    }catch(x){ er.textContent="No se pudo guardar completo. Revisá los movimientos recientes antes de repetirlo."; er.hidden=false; btn.disabled=false; }
+  });
+}
+$("#calBtn").addEventListener("click",calModal);
 
 /* ---------- deuda entre negocios ---------- */
 function ibCalc(){
@@ -1609,6 +1682,7 @@ function start(){
   $("#meRol").textContent = canEdit ? "Administrador" : "Vendedor/a";
   $("#csvBtn").hidden=!canEdit; $("#csvInv").hidden=!canEdit;
   $("#addProd").hidden=!canEdit; $("#rateEdit").hidden=!canEdit; $("#roNote").hidden=canEdit;
+  $("#calBtn").hidden = !canEdit;
   $("#addBtn").textContent = canEdit ? "＋ Nuevo movimiento" : "＋ Registrar venta";
   $("#gate").hidden=true;
   unsubs.push(onSnapshot(doc(fs,"config","costos"), s=>{ if(s.exists()){ const d=s.data(); COSTO=Object.assign({},COSTO_DEF,{tax:num(d.tax),com:num(d.com),lb:num(d.lb),col:num(d.col),mgd:d.mgd==null?COSTO_DEF.mgd:num(d.mgd),mgm:d.mgm==null?COSTO_DEF.mgm:num(d.mgm)}); try{ localStorage.setItem("dta_costo",JSON.stringify(COSTO)); }catch(_){} } }, ()=>{}));
